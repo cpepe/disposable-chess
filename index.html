@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Chess — Local Two-Player</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="app-header">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true">♞</span>
+        <div>
+          <h1>Chess</h1>
+          <p class="subtitle">Local Two-Player &bull; No Time Limit</p>
+        </div>
+      </div>
+
+      <div id="status-banner" class="status-banner turn-white" role="status" aria-live="polite">
+        <span class="turn-dot"></span>
+        <span id="status-text">White's Turn</span>
+      </div>
+    </header>
+
+    <main class="main-layout">
+      <section class="board-column">
+        <!-- Top Player Bar (Black by default, White when flipped) -->
+        <div class="player-bar" id="top-player-bar">
+          <div class="player-info">
+            <span class="player-swatch black-swatch" id="top-swatch"></span>
+            <span class="player-name" id="top-player-name">Black</span>
+            <span class="turn-badge" id="top-turn-badge" hidden>Your Turn</span>
+          </div>
+          <div class="captured-row" id="top-captured"></div>
+          <span class="advantage-badge" id="top-advantage" hidden></span>
+        </div>
+
+        <!-- Chessboard -->
+        <div class="board-wrapper">
+          <div id="board" class="board" role="grid" aria-label="Chessboard"></div>
+
+          <!-- Pawn Promotion Modal -->
+          <div id="promotion-modal" class="modal-overlay" hidden role="dialog" aria-modal="true" aria-label="Choose promotion piece">
+            <div class="modal-card">
+              <h2>Promote Pawn</h2>
+              <p>Choose a piece to promote to:</p>
+              <div id="promotion-choices" class="promotion-choices"></div>
+            </div>
+          </div>
+
+          <!-- Game Over Banner Overlay -->
+          <div id="gameover-modal" class="modal-overlay" hidden role="dialog" aria-modal="true" aria-label="Game Over">
+            <div class="modal-card gameover-card">
+              <div id="gameover-icon" class="gameover-icon">♔</div>
+              <h2 id="gameover-title">Checkmate!</h2>
+              <p id="gameover-subtitle">White wins the game.</p>
+              <div class="modal-actions">
+                <button id="gameover-new-btn" class="btn btn-primary" type="button">Play Again</button>
+                <button id="gameover-review-btn" class="btn btn-secondary" type="button">Inspect Board</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bottom Player Bar (White by default, Black when flipped) -->
+        <div class="player-bar" id="bottom-player-bar">
+          <div class="player-info">
+            <span class="player-swatch white-swatch" id="bottom-swatch"></span>
+            <span class="player-name" id="bottom-player-name">White</span>
+            <span class="turn-badge" id="bottom-turn-badge">Your Turn</span>
+          </div>
+          <div class="captured-row" id="bottom-captured"></div>
+          <span class="advantage-badge" id="bottom-advantage" hidden></span>
+        </div>
+      </section>
+
+      <aside class="side-panel">
+        <div class="panel-card controls-card">
+          <div class="button-grid">
+            <button id="new-game-btn" class="btn btn-primary" type="button" title="Start a new game (N)">
+              <span>↻</span> New Game
+            </button>
+            <button id="undo-btn" class="btn btn-secondary" type="button" title="Undo last move (U)" disabled>
+              <span>↶</span> Undo
+            </button>
+            <button id="flip-btn" class="btn btn-secondary" type="button" title="Flip board perspective (F)">
+              <span>⇅</span> Flip Board
+            </button>
+          </div>
+
+          <div class="toggles">
+            <label class="toggle-item">
+              <input type="checkbox" id="auto-flip-toggle" />
+              <span>Auto-flip board each turn</span>
+            </label>
+            <label class="toggle-item">
+              <input type="checkbox" id="sound-toggle" checked />
+              <span>Sound effects</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="panel-card history-card">
+          <div class="card-header">
+            <h2>Move History</h2>
+            <span id="move-count" class="move-count">0 moves</span>
+          </div>
+          <div id="move-history" class="move-history">
+            <p class="empty-history">White moves first. Click or drag a piece to start.</p>
+          </div>
+        </div>
+
+        <details class="panel-card rules-card">
+          <summary>Quick Rules &amp; Controls</summary>
+          <ul>
+            <li><strong>Turn-Based:</strong> White moves first, then Black. No time limit.</li>
+            <li><strong>Controls:</strong> Click a piece to see its legal moves, then click a highlighted square—or drag and drop.</li>
+            <li><strong>Special Moves:</strong> Castling, En Passant, and Pawn Promotion are all supported.</li>
+            <li><strong>Check &amp; Checkmate:</strong> You cannot make a move that leaves your King in check.</li>
+            <li><strong>Shortcuts:</strong> <kbd>U</kbd> Undo &bull; <kbd>F</kbd> Flip &bull; <kbd>N</kbd> New Game</li>
+          </ul>
+        </details>
+      </aside>
+    </main>
+  </div>
+
+  <script src="pieces.js"></script>
+  <script src="chess.js"></script>
+</body>
+</html>
