@@ -613,6 +613,226 @@ class ChessGame {
 }
 
 // ============================================================================
+// Chess Bot Opponent (Configurable 100, 200, 400, 800 ELO)
+// ============================================================================
+
+const BOT_MATERIAL = { P: 100, N: 320, B: 330, R: 500, Q: 900, K: 20000 };
+
+// Piece-square tables from White's perspective (row 0 = rank 8, row 7 = rank 1)
+const PST = {
+  P: [
+    [0,  0,  0,  0,  0,  0,  0,  0],
+    [50, 50, 50, 50, 50, 50, 50, 50],
+    [10, 10, 20, 30, 30, 20, 10, 10],
+    [5,  5, 10, 25, 25, 10,  5,  5],
+    [0,  0,  0, 20, 20,  0,  0,  0],
+    [5, -5,-10,  0,  0,-10, -5,  5],
+    [5, 10, 10,-20,-20, 10, 10,  5],
+    [0,  0,  0,  0,  0,  0,  0,  0]
+  ],
+  N: [
+    [-50,-40,-30,-30,-30,-30,-40,-50],
+    [-40,-20,  0,  0,  0,  0,-20,-40],
+    [-30,  0, 10, 15, 15, 10,  0,-30],
+    [-30,  5, 15, 20, 20, 15,  5,-30],
+    [-30,  0, 15, 20, 20, 15,  0,-30],
+    [-30,  5, 10, 15, 15, 10,  5,-30],
+    [-40,-20,  0,  5,  5,  0,-20,-40],
+    [-50,-40,-30,-30,-30,-30,-40,-50]
+  ],
+  B: [
+    [-20,-10,-10,-10,-10,-10,-10,-20],
+    [-10,  0,  0,  0,  0,  0,  0,-10],
+    [-10,  0,  5, 10, 10,  5,  0,-10],
+    [-10,  5,  5, 10, 10,  5,  5,-10],
+    [-10,  0, 10, 10, 10, 10,  0,-10],
+    [-10, 10, 10, 10, 10, 10, 10,-10],
+    [-10,  5,  0,  0,  0,  0,  5,-10],
+    [-20,-10,-10,-10,-10,-10,-10,-20]
+  ],
+  R: [
+    [0,  0,  0,  0,  0,  0,  0,  0],
+    [5, 10, 10, 10, 10, 10, 10,  5],
+    [-5, 0,  0,  0,  0,  0,  0, -5],
+    [-5, 0,  0,  0,  0,  0,  0, -5],
+    [-5, 0,  0,  0,  0,  0,  0, -5],
+    [-5, 0,  0,  0,  0,  0,  0, -5],
+    [-5, 0,  0,  0,  0,  0,  0, -5],
+    [0,  0,  0,  5,  5,  0,  0,  0]
+  ],
+  Q: [
+    [-20,-10,-10, -5, -5,-10,-10,-20],
+    [-10,  0,  0,  0,  0,  0,  0,-10],
+    [-10,  0,  5,  5,  5,  5,  0,-10],
+    [-5,   0,  5,  5,  5,  5,  0, -5],
+    [0,    0,  5,  5,  5,  5,  0, -5],
+    [-10,  5,  5,  5,  5,  5,  0,-10],
+    [-10,  0,  5,  0,  0,  0,  0,-10],
+    [-20,-10,-10, -5, -5,-10,-10,-20]
+  ],
+  K: [
+    [-30,-40,-40,-50,-50,-40,-40,-30],
+    [-30,-40,-40,-50,-50,-40,-40,-30],
+    [-30,-40,-40,-50,-50,-40,-40,-30],
+    [-30,-40,-40,-50,-50,-40,-40,-30],
+    [-20,-30,-30,-40,-40,-30,-30,-20],
+    [-10,-20,-20,-20,-20,-20,-20,-10],
+    [20,  20,  0,  0,  0,  0, 20, 20],
+    [20,  30, 10,  0,  0, 10, 30, 20]
+  ]
+};
+
+class ChessBot {
+  constructor(elo = 400) {
+    this.elo = elo;
+  }
+
+  cloneGameForSearch(game) {
+    const sim = new ChessGame();
+    sim.board = game.cloneBoard();
+    sim.turn = game.turn;
+    sim.castlingRights = {
+      w: { ...game.castlingRights.w },
+      b: { ...game.castlingRights.b }
+    };
+    sim.enPassant = game.enPassant ? { ...game.enPassant } : null;
+    sim.halfmoveClock = game.halfmoveClock;
+    sim.fullmoveNumber = game.fullmoveNumber;
+    sim.status = game.status;
+    sim.inCheck = game.inCheck;
+    sim.positionCounts = new Map(game.positionCounts);
+    return sim;
+  }
+
+  evaluateBoard(sim, perspective) {
+    if (sim.status === "checkmate") {
+      return sim.winner === perspective ? 100000 : -100000;
+    }
+    if (sim.status === "stalemate" || sim.status === "draw") {
+      return 0;
+    }
+
+    let score = 0;
+    for (let r = 0; r < 8; r++) {
+      for (let c = 0; c < 8; c++) {
+        const piece = sim.board[r][c];
+        if (!piece) continue;
+        const color = piece[0];
+        const type = piece[1];
+        const pstRow = color === "w" ? r : 7 - r;
+        const val = BOT_MATERIAL[type] + PST[type][pstRow][c];
+        score += color === perspective ? val : -val;
+      }
+    }
+    return score;
+  }
+
+  orderMoves(moves) {
+    return moves.sort((a, b) => {
+      const scoreA =
+        (a.capture ? 10 * BOT_MATERIAL[a.capture[1]] - BOT_MATERIAL[a.piece[1]] : 0) +
+        (a.isPromotion ? 900 : 0) +
+        (a.castle ? 50 : 0);
+      const scoreB =
+        (b.capture ? 10 * BOT_MATERIAL[b.capture[1]] - BOT_MATERIAL[b.piece[1]] : 0) +
+        (b.isPromotion ? 900 : 0) +
+        (b.castle ? 50 : 0);
+      return scoreB - scoreA;
+    });
+  }
+
+  minimax(sim, depth, alpha, beta, maximizing, perspective) {
+    if (depth === 0 || sim.status !== "playing") {
+      const base = this.evaluateBoard(sim, perspective);
+      // Prefer faster checkmates / slower losses
+      if (sim.status === "checkmate") {
+        return base + (base > 0 ? depth * 100 : -depth * 100);
+      }
+      return base;
+    }
+
+    const moves = this.orderMoves(sim.getAllLegalMoves(sim.turn));
+
+    if (maximizing) {
+      let best = -Infinity;
+      for (const m of moves) {
+        sim.makeMove(m.from.r, m.from.c, m.to.r, m.to.c, m.isPromotion ? "Q" : null);
+        const val = this.minimax(sim, depth - 1, alpha, beta, false, perspective);
+        sim.undo();
+        if (val > best) best = val;
+        if (val > alpha) alpha = val;
+        if (beta <= alpha) break;
+      }
+      return best;
+    } else {
+      let best = Infinity;
+      for (const m of moves) {
+        sim.makeMove(m.from.r, m.from.c, m.to.r, m.to.c, m.isPromotion ? "Q" : null);
+        const val = this.minimax(sim, depth - 1, alpha, beta, true, perspective);
+        sim.undo();
+        if (val < best) best = val;
+        if (val < beta) beta = val;
+        if (beta <= alpha) break;
+      }
+      return best;
+    }
+  }
+
+  chooseMove(game) {
+    const sim = this.cloneGameForSearch(game);
+    const legalMoves = this.orderMoves(sim.getAllLegalMoves(sim.turn));
+    if (legalMoves.length === 0) return null;
+
+    const perspective = sim.turn;
+
+    // 100 ELO: Mostly random, slight preference for captures (25%)
+    if (this.elo <= 100) {
+      const captures = legalMoves.filter((m) => m.capture);
+      if (captures.length > 0 && Math.random() < 0.25) {
+        return captures[Math.floor(Math.random() * captures.length)];
+      }
+      return legalMoves[Math.floor(Math.random() * legalMoves.length)];
+    }
+
+    // Configure depth & blunder/noise profile by ELO
+    let depth = 1;
+    let noise = 350;
+    let randomChance = 0.3;
+
+    if (this.elo === 200) {
+      depth = 1;
+      noise = 350;
+      randomChance = 0.3;
+    } else if (this.elo === 400) {
+      depth = 2;
+      noise = 110;
+      randomChance = 0.1;
+    } else {
+      // 800 ELO
+      depth = 3;
+      noise = 15;
+      randomChance = 0;
+    }
+
+    if (randomChance > 0 && Math.random() < randomChance) {
+      return legalMoves[Math.floor(Math.random() * legalMoves.length)];
+    }
+
+    const scored = [];
+    for (const m of legalMoves) {
+      sim.makeMove(m.from.r, m.from.c, m.to.r, m.to.c, m.isPromotion ? "Q" : null);
+      const val = this.minimax(sim, depth - 1, -Infinity, Infinity, false, perspective);
+      sim.undo();
+      const jitter = (Math.random() * 2 - 1) * noise;
+      scored.push({ move: m, score: val + jitter });
+    }
+
+    scored.sort((a, b) => b.score - a.score);
+    return scored[0].move;
+  }
+}
+
+// ============================================================================
 // Subtle Web Audio Sound Synthesizer (Offline, Zero External Files)
 // ============================================================================
 
@@ -677,7 +897,14 @@ class SoundFX {
 class ChessUI {
   constructor() {
     this.game = new ChessGame();
+    this.bot = new ChessBot(400);
     this.sound = new SoundFX();
+
+    this.mode = "pvp"; // 'pvp' | 'bot'
+    this.botElo = 400;
+    this.playerColor = "w"; // 'w' | 'b' (in bot mode)
+    this.botThinking = false;
+    this.botTimer = null;
 
     this.flipped = false;
     this.autoFlip = false;
@@ -690,6 +917,7 @@ class ChessUI {
     this.boardEl = document.getElementById("board");
     this.statusBanner = document.getElementById("status-banner");
     this.statusText = document.getElementById("status-text");
+    this.modeSubtitle = document.getElementById("mode-subtitle");
     this.moveHistoryEl = document.getElementById("move-history");
     this.moveCountEl = document.getElementById("move-count");
     this.undoBtn = document.getElementById("undo-btn");
@@ -697,6 +925,14 @@ class ChessUI {
     this.flipBtn = document.getElementById("flip-btn");
     this.autoFlipToggle = document.getElementById("auto-flip-toggle");
     this.soundToggle = document.getElementById("sound-toggle");
+
+    // Mode & Bot DOM
+    this.modePvpBtn = document.getElementById("mode-pvp-btn");
+    this.modeBotBtn = document.getElementById("mode-bot-btn");
+    this.botSettingsEl = document.getElementById("bot-settings");
+    this.botEloSelect = document.getElementById("bot-elo-select");
+    this.playWhiteBtn = document.getElementById("play-white-btn");
+    this.playBlackBtn = document.getElementById("play-black-btn");
 
     this.promoModal = document.getElementById("promotion-modal");
     this.promoChoices = document.getElementById("promotion-choices");
@@ -727,7 +963,7 @@ class ChessUI {
 
     this.autoFlipToggle.addEventListener("change", (e) => {
       this.autoFlip = e.target.checked;
-      if (this.autoFlip) {
+      if (this.autoFlip && this.mode === "pvp") {
         this.flipped = this.game.turn === "b";
         this.render();
       }
@@ -737,9 +973,22 @@ class ChessUI {
       this.sound.enabled = e.target.checked;
     });
 
+    // Mode switching
+    this.modePvpBtn.addEventListener("click", () => this.setMode("pvp"));
+    this.modeBotBtn.addEventListener("click", () => this.setMode("bot"));
+
+    this.botEloSelect.addEventListener("change", (e) => {
+      this.botElo = Number(e.target.value);
+      this.bot.elo = this.botElo;
+      this.render();
+    });
+
+    this.playWhiteBtn.addEventListener("click", () => this.setPlayerColor("w"));
+    this.playBlackBtn.addEventListener("click", () => this.setPlayerColor("b"));
+
     // Keyboard shortcuts
     document.addEventListener("keydown", (e) => {
-      if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
+      if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT") return;
       if (e.key === "u" || e.key === "U") this.handleUndo();
       if (e.key === "f" || e.key === "F") {
         this.flipped = !this.flipped;
@@ -749,32 +998,129 @@ class ChessUI {
     });
   }
 
+  setMode(mode) {
+    if (this.mode === mode) return;
+    this.mode = mode;
+    this.modePvpBtn.classList.toggle("active", mode === "pvp");
+    this.modePvpBtn.setAttribute("aria-selected", mode === "pvp");
+    this.modeBotBtn.classList.toggle("active", mode === "bot");
+    this.modeBotBtn.setAttribute("aria-selected", mode === "bot");
+    this.botSettingsEl.hidden = mode === "pvp";
+    this.autoFlipToggle.disabled = mode === "bot";
+    this.modeSubtitle.textContent =
+      mode === "bot"
+        ? `vs Bot (${this.botElo} ELO) • No Time Limit`
+        : "Local Two-Player • No Time Limit";
+    this.startNewGame();
+  }
+
+  setPlayerColor(color) {
+    if (this.playerColor === color && this.mode === "bot") return;
+    this.playerColor = color;
+    this.playWhiteBtn.classList.toggle("active", color === "w");
+    this.playBlackBtn.classList.toggle("active", color === "b");
+    this.startNewGame();
+  }
+
+  clearBotTimer() {
+    if (this.botTimer) {
+      clearTimeout(this.botTimer);
+      this.botTimer = null;
+    }
+    this.botThinking = false;
+  }
+
+  isBotTurn() {
+    return (
+      this.mode === "bot" &&
+      this.game.status === "playing" &&
+      this.game.turn !== this.playerColor
+    );
+  }
+
+  scheduleBotMove() {
+    if (!this.isBotTurn()) return;
+    this.clearBotTimer();
+    this.botThinking = true;
+    this.renderStatus();
+    this.botTimer = setTimeout(() => {
+      this.botTimer = null;
+      if (!this.isBotTurn()) {
+        this.botThinking = false;
+        return;
+      }
+      const move = this.bot.chooseMove(this.game);
+      this.botThinking = false;
+      if (move) {
+        this.commitMove(
+          move.from.r,
+          move.from.c,
+          move.to.r,
+          move.to.c,
+          move.isPromotion ? "Q" : null
+        );
+      }
+    }, 320);
+  }
+
   startNewGame() {
+    this.clearBotTimer();
     this.game.reset();
     this.selected = null;
     this.legalTargets = [];
     this.pendingPromotion = null;
     this.promoModal.hidden = true;
     this.gameoverModal.hidden = true;
-    if (this.autoFlip) this.flipped = false;
+
+    if (this.mode === "bot") {
+      this.flipped = this.playerColor === "b";
+    } else if (this.autoFlip) {
+      this.flipped = false;
+    }
+
     this.render();
+    this.scheduleBotMove();
   }
 
   handleUndo() {
     if (this.pendingPromotion) return;
-    if (this.game.undo()) {
-      this.selected = null;
-      this.legalTargets = [];
-      this.gameoverModal.hidden = true;
+    this.clearBotTimer();
+
+    if (this.mode === "bot") {
+      // Undo back to human's turn
+      if (this.game.undoStack.length === 0) return;
+      if (this.game.turn === this.playerColor && this.game.undoStack.length >= 2) {
+        this.game.undo();
+        this.game.undo();
+      } else if (this.game.turn !== this.playerColor) {
+        // Human just moved (e.g. game ended on human move or bot was thinking)
+        this.game.undo();
+      } else {
+        return;
+      }
+    } else {
+      if (!this.game.undo()) return;
       if (this.autoFlip) {
         this.flipped = this.game.turn === "b";
       }
-      this.render();
     }
+
+    this.selected = null;
+    this.legalTargets = [];
+    this.gameoverModal.hidden = true;
+    this.render();
+    this.scheduleBotMove();
   }
 
   selectSquare(r, c) {
-    if (this.game.status !== "playing" || this.pendingPromotion) return;
+    if (
+      this.game.status !== "playing" ||
+      this.pendingPromotion ||
+      this.botThinking ||
+      this.isBotTurn()
+    ) {
+      return;
+    }
 
     const piece = this.game.board[r][c];
 
@@ -837,7 +1183,7 @@ class ChessUI {
       this.sound.playMove();
     }
 
-    if (this.autoFlip && this.game.status === "playing") {
+    if (this.mode === "pvp" && this.autoFlip && this.game.status === "playing") {
       this.flipped = this.game.turn === "b";
     }
 
@@ -845,6 +1191,8 @@ class ChessUI {
 
     if (this.game.status !== "playing") {
       this.showGameOverModal();
+    } else {
+      this.scheduleBotMove();
     }
   }
 
@@ -889,7 +1237,16 @@ class ChessUI {
     this.renderStatus();
     this.renderPlayerBars();
     this.renderMoveHistory();
-    this.undoBtn.disabled = this.game.undoStack.length === 0;
+    if (this.mode === "bot") {
+      const canUndoBot =
+        (this.game.turn === this.playerColor && this.game.undoStack.length >= 2) ||
+        (this.game.turn !== this.playerColor && this.game.undoStack.length >= 1);
+      this.undoBtn.disabled = !canUndoBot;
+      this.modeSubtitle.textContent = `vs Bot (${this.botElo} ELO) • No Time Limit`;
+    } else {
+      this.undoBtn.disabled = this.game.undoStack.length === 0;
+      this.modeSubtitle.textContent = "Local Two-Player • No Time Limit";
+    }
   }
 
   renderBoard() {
@@ -958,7 +1315,10 @@ class ChessUI {
           pieceEl.innerHTML = PIECE_SVGS[piece];
 
           const isMovable =
-            this.game.status === "playing" && piece[0] === this.game.turn;
+            this.game.status === "playing" &&
+            piece[0] === this.game.turn &&
+            !this.botThinking &&
+            !this.isBotTurn();
           if (isMovable) {
             sq.classList.add("clickable");
             pieceEl.draggable = true;
@@ -1042,7 +1402,13 @@ class ChessUI {
     );
 
     if (this.game.status === "playing") {
-      const turnLabel = this.game.turn === "w" ? "White's Turn" : "Black's Turn";
+      let turnLabel = this.game.turn === "w" ? "White's Turn" : "Black's Turn";
+      if (this.mode === "bot") {
+        turnLabel =
+          this.game.turn === this.playerColor
+            ? "Your Turn"
+            : `Bot (${this.botElo} ELO) is thinking...`;
+      }
       this.statusBanner.classList.add(
         this.game.turn === "w" ? "turn-white" : "turn-black"
       );
@@ -1084,7 +1450,15 @@ class ChessUI {
       const advEl = document.getElementById(`${prefix}-advantage`);
 
       swatch.className = `player-swatch ${color === "w" ? "white-swatch" : "black-swatch"}`;
-      nameEl.textContent = color === "w" ? "White" : "Black";
+      if (this.mode === "bot") {
+        const colorName = color === "w" ? "White" : "Black";
+        nameEl.textContent =
+          color === this.playerColor
+            ? `You (${colorName})`
+            : `Bot · ${this.botElo} ELO (${colorName})`;
+      } else {
+        nameEl.textContent = color === "w" ? "White" : "Black";
+      }
       turnBadge.hidden =
         this.game.status !== "playing" || this.game.turn !== color;
 

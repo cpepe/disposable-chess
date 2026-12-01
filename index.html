@@ -13,7 +13,7 @@
         <span class="brand-icon" aria-hidden="true">♞</span>
         <div>
           <h1>Chess</h1>
-          <p class="subtitle">Local Two-Player &bull; No Time Limit</p>
+          <p class="subtitle" id="mode-subtitle">Local Two-Player &bull; No Time Limit</p>
         </div>
       </div>
 
@@ -76,6 +76,32 @@
       </section>
 
       <aside class="side-panel">
+        <div class="panel-card mode-card">
+          <div class="mode-tabs" role="tablist" aria-label="Game Mode">
+            <button id="mode-pvp-btn" class="mode-tab active" type="button" role="tab" aria-selected="true">2 Players</button>
+            <button id="mode-bot-btn" class="mode-tab" type="button" role="tab" aria-selected="false">vs Bot</button>
+          </div>
+
+          <div id="bot-settings" class="bot-settings" hidden>
+            <div class="setting-row">
+              <label for="bot-elo-select">Bot Rating</label>
+              <select id="bot-elo-select" class="select-input">
+                <option value="100">100 ELO (Beginner)</option>
+                <option value="200">200 ELO (Novice)</option>
+                <option value="400" selected>400 ELO (Casual)</option>
+                <option value="800">800 ELO (Club)</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <label>Play As</label>
+              <div class="color-picker">
+                <button id="play-white-btn" class="color-btn active" type="button">White</button>
+                <button id="play-black-btn" class="color-btn" type="button">Black</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <div class="panel-card controls-card">
           <div class="button-grid">
             <button id="new-game-btn" class="btn btn-primary" type="button" title="Start a new game (N)">
