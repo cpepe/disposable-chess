@@ -1407,7 +1407,7 @@ class ChessUI {
         turnLabel =
           this.game.turn === this.playerColor
             ? "Your Turn"
-            : `Bot (${this.botElo} ELO) is thinking...`;
+            : `Bot(${this.botElo} turn`;
       }
       this.statusBanner.classList.add(
         this.game.turn === "w" ? "turn-white" : "turn-black"
