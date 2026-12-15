@@ -362,6 +362,171 @@ class ChessGame {
     return all;
   }
 
+  // ==========================================================================
+  // Fast search primitives (bot engine only)
+  //
+  // makeMove/undo above are correctness-first: they re-validate the move,
+  // clone the full state into an undo snapshot (including the repetition map)
+  // and build SAN — far too heavy to run millions of times in a search tree.
+  // applyFastMove/undoFastMove mutate the board in place and assume the move
+  // is already legal. SAN, captured lists, and repetition tracking are
+  // skipped; everything the search needs (turn, en passant, castling rights,
+  // clocks, king safety) is maintained exactly.
+  // ==========================================================================
+
+  // Apply a known-legal move in place. Returns an undo record for undoFastMove.
+  applyFastMove(move) {
+    const from = move.from;
+    const to = move.to;
+    const piece = move.piece;
+    const color = piece[0];
+    const type = piece[1];
+    const opp = this.opponent(color);
+
+    const undo = {
+      move,
+      turn: this.turn,
+      enPassant: this.enPassant,
+      halfmoveClock: this.halfmoveClock,
+      fullmoveNumber: this.fullmoveNumber,
+      cap: null,
+      capR: 0,
+      capC: 0
+    };
+
+    // Castling rights packed as a bitmask to avoid cloning objects
+    const cr = this.castlingRights;
+    undo.rights =
+      (cr.w.k ? 1 : 0) | (cr.w.q ? 2 : 0) | (cr.b.k ? 4 : 0) | (cr.b.q ? 8 : 0);
+
+    // Captured piece (en passant captures on a different square)
+    if (move.enPassant) {
+      undo.cap = color === "w" ? "bP" : "wP";
+      undo.capR = from.r;
+      undo.capC = to.c;
+      this.board[from.r][to.c] = null;
+    } else if (this.board[to.r][to.c]) {
+      undo.cap = this.board[to.r][to.c];
+      undo.capR = to.r;
+      undo.capC = to.c;
+    }
+
+    this.board[to.r][to.c] = move.isPromotion ? color + (move.promotion || "Q") : piece;
+    this.board[from.r][from.c] = null;
+
+    if (move.castle === "k") {
+      this.board[from.r][5] = this.board[from.r][7];
+      this.board[from.r][7] = null;
+    } else if (move.castle === "q") {
+      this.board[from.r][3] = this.board[from.r][0];
+      this.board[from.r][0] = null;
+    }
+
+    // Castling rights updates
+    if (type === "K") {
+      cr[color].k = false;
+      cr[color].q = false;
+    } else if (type === "R") {
+      const homeRow = color === "w" ? 7 : 0;
+      if (from.r === homeRow && from.c === 0) cr[color].q = false;
+      if (from.r === homeRow && from.c === 7) cr[color].k = false;
+    }
+    const oppHome = opp === "w" ? 7 : 0;
+    if (to.r === oppHome && to.c === 0) cr[opp].q = false;
+    if (to.r === oppHome && to.c === 7) cr[opp].k = false;
+
+    // En passant target square
+    this.enPassant = move.isDoublePawn ? { r: (from.r + to.r) / 2, c: from.c } : null;
+
+    // Clocks
+    if (type === "P" || undo.cap) {
+      this.halfmoveClock = 0;
+    } else {
+      this.halfmoveClock++;
+    }
+    if (color === "b") {
+      this.fullmoveNumber++;
+    }
+
+    this.turn = opp;
+    return undo;
+  }
+
+  // Reverse applyFastMove using its undo record
+  undoFastMove(undo) {
+    const move = undo.move;
+    const from = move.from;
+    const to = move.to;
+
+    this.board[from.r][from.c] = move.piece;
+    this.board[to.r][to.c] = null;
+
+    if (move.castle === "k") {
+      this.board[from.r][7] = this.board[from.r][5];
+      this.board[from.r][5] = null;
+    } else if (move.castle === "q") {
+      this.board[from.r][0] = this.board[from.r][3];
+      this.board[from.r][3] = null;
+    }
+
+    if (undo.cap) {
+      this.board[undo.capR][undo.capC] = undo.cap;
+    }
+
+    const r = undo.rights;
+    this.castlingRights.w.k = (r & 1) !== 0;
+    this.castlingRights.w.q = (r & 2) !== 0;
+    this.castlingRights.b.k = (r & 4) !== 0;
+    this.castlingRights.b.q = (r & 8) !== 0;
+
+    this.enPassant = undo.enPassant;
+    this.halfmoveClock = undo.halfmoveClock;
+    this.fullmoveNumber = undo.fullmoveNumber;
+    this.turn = undo.turn;
+  }
+
+  // Like getAllLegalMoves, but legality tests apply/unmake in place instead of
+  // cloning the whole board per pseudo-legal move.
+  getAllLegalMovesFast(color = this.turn) {
+    const all = [];
+    for (let r = 0; r < 8; r++) {
+      for (let c = 0; c < 8; c++) {
+        const piece = this.board[r][c];
+        if (piece && piece[0] === color) {
+          const pseudo = this.getPseudoLegalMoves(r, c);
+          for (const move of pseudo) {
+            const undo = this.applyFastMove(move);
+            if (!this.isKingInCheck(color)) {
+              all.push(move);
+            }
+            this.undoFastMove(undo);
+          }
+        }
+      }
+    }
+    return all;
+  }
+
+  // Early-exit "does `color` have at least one legal move?" — used at search
+  // leaves where only mate/stalemate detection needs movegen.
+  hasAnyLegalMove(color = this.turn) {
+    for (let r = 0; r < 8; r++) {
+      for (let c = 0; c < 8; c++) {
+        const piece = this.board[r][c];
+        if (piece && piece[0] === color) {
+          const pseudo = this.getPseudoLegalMoves(r, c);
+          for (const move of pseudo) {
+            const undo = this.applyFastMove(move);
+            const legal = !this.isKingInCheck(color);
+            this.undoFastMove(undo);
+            if (legal) return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
   buildSAN(move, allMovesBefore, givesCheck, isCheckmate) {
     if (move.castle === "k") {
       return "O-O" + (isCheckmate ? "#" : givesCheck ? "+" : "");
@@ -613,10 +778,15 @@ class ChessGame {
 }
 
 // ============================================================================
-// Chess Bot Opponent (Configurable 100, 200, 400, 800 ELO)
+// Chess Bot Opponent (Configurable 100, 200, 400, 800, 1100 ELO)
 // ============================================================================
 
 const BOT_MATERIAL = { P: 100, N: 320, B: 330, R: 500, Q: 900, K: 20000 };
+const MATE_SCORE = 100000;
+// Wall-clock budget (ms) for iterative deepening; a depth iteration that
+// starts before the budget may overshoot it once, but scores from an
+// interrupted iteration are discarded so the choice stays consistent.
+const BOT_TIME_BUDGET_MS = 1500;
 
 // Piece-square tables from White's perspective (row 0 = rank 8, row 7 = rank 1)
 const PST = {
@@ -741,24 +911,46 @@ class ChessBot {
     });
   }
 
-  minimax(sim, depth, alpha, beta, maximizing, perspective) {
-    if (depth === 0 || sim.status !== "playing") {
-      const base = this.evaluateBoard(sim, perspective);
-      // Prefer faster checkmates / slower losses
-      if (sim.status === "checkmate") {
-        return base + (base > 0 ? depth * 100 : -depth * 100);
-      }
-      return base;
+  // Alpha-beta search on the fast primitives. Node values are always from
+  // `perspective`'s point of view (positive = good for perspective).
+  //
+  // Unlike the old snapshot-based minimax, repetition draws are not tracked
+  // inside the tree (position keying per node was too expensive); the 50-move
+  // rule and mate/stalemate detection are. Mate scores shrink with distance
+  // (MATE_SCORE - ply) so the search prefers faster mates and slower losses.
+  search(sim, depth, ply, alpha, beta, perspective) {
+    if (sim.halfmoveClock >= 100) {
+      return 0; // draw by 50-move rule
     }
 
-    const moves = this.orderMoves(sim.getAllLegalMoves(sim.turn));
+    const maximizing = sim.turn === perspective;
+
+    if (depth === 0) {
+      // Leaf: only mate/stalemate detection needs movegen (early-exit)
+      if (!sim.hasAnyLegalMove(sim.turn)) {
+        if (sim.isKingInCheck(sim.turn)) {
+          return maximizing ? -(MATE_SCORE - ply) : MATE_SCORE - ply;
+        }
+        return 0; // stalemate
+      }
+      return this.evaluateBoard(sim, perspective);
+    }
+
+    const moves = this.orderMoves(sim.getAllLegalMovesFast(sim.turn));
+
+    if (moves.length === 0) {
+      if (sim.isKingInCheck(sim.turn)) {
+        return maximizing ? -(MATE_SCORE - ply) : MATE_SCORE - ply;
+      }
+      return 0; // stalemate
+    }
 
     if (maximizing) {
       let best = -Infinity;
       for (const m of moves) {
-        sim.makeMove(m.from.r, m.from.c, m.to.r, m.to.c, m.isPromotion ? "Q" : null);
-        const val = this.minimax(sim, depth - 1, alpha, beta, false, perspective);
-        sim.undo();
+        const undo = sim.applyFastMove(m);
+        const val = this.search(sim, depth - 1, ply + 1, alpha, beta, perspective);
+        sim.undoFastMove(undo);
         if (val > best) best = val;
         if (val > alpha) alpha = val;
         if (beta <= alpha) break;
@@ -767,9 +959,9 @@ class ChessBot {
     } else {
       let best = Infinity;
       for (const m of moves) {
-        sim.makeMove(m.from.r, m.from.c, m.to.r, m.to.c, m.isPromotion ? "Q" : null);
-        const val = this.minimax(sim, depth - 1, alpha, beta, true, perspective);
-        sim.undo();
+        const undo = sim.applyFastMove(m);
+        const val = this.search(sim, depth - 1, ply + 1, alpha, beta, perspective);
+        sim.undoFastMove(undo);
         if (val < best) best = val;
         if (val < beta) beta = val;
         if (beta <= alpha) break;
@@ -778,9 +970,25 @@ class ChessBot {
     }
   }
 
+  // True if `attackerColor` (must be the side to move on `sim`) can checkmate
+  // `defenderColor` with their next move.
+  hasMateInOne(sim, attackerColor, defenderColor) {
+    const moves = sim.getAllLegalMoves(attackerColor);
+    for (const om of moves) {
+      // Only checking moves can mate; screen with the cheap board clone first
+      const nextBoard = sim.simulateMove(sim.board, om);
+      if (!sim.isKingInCheck(defenderColor, nextBoard)) continue;
+      sim.makeMove(om.from.r, om.from.c, om.to.r, om.to.c, om.isPromotion ? "Q" : null);
+      const isMate = sim.status === "checkmate";
+      sim.undo();
+      if (isMate) return true;
+    }
+    return false;
+  }
+
   chooseMove(game) {
     const sim = this.cloneGameForSearch(game);
-    const legalMoves = this.orderMoves(sim.getAllLegalMoves(sim.turn));
+    let legalMoves = this.orderMoves(sim.getAllLegalMoves(sim.turn));
     if (legalMoves.length === 0) return null;
 
     const perspective = sim.turn;
@@ -807,24 +1015,69 @@ class ChessBot {
       depth = 2;
       noise = 110;
       randomChance = 0.1;
+    } else if (this.elo === 800) {
+      // Depth-4 search, blunted by noise and occasional random moves so it
+      // still misses the deep tactics a true 800-level player would miss
+      depth = 4;
+      noise = 70;
+      randomChance = 0.07;
     } else {
-      // 800 ELO
-      depth = 3;
+      // 1100 ELO
+      depth = 5;
       noise = 15;
       randomChance = 0;
+    }
+
+    // 400+ ELO: never walk into a mate-in-1 if any move defends against it.
+    // The scored search already sees these mates; this filter also covers the
+    // random-blunder rolls below.
+    if (this.elo >= 400) {
+      const safeMoves = legalMoves.filter((m) => {
+        sim.makeMove(m.from.r, m.from.c, m.to.r, m.to.c, m.isPromotion ? "Q" : null);
+        // If the move ended the game (mate, stalemate, draw claim) there is no
+        // opponent reply to fear
+        const defenseless =
+          sim.status === "playing" && this.hasMateInOne(sim, sim.turn, perspective);
+        sim.undo();
+        return !defenseless;
+      });
+      if (safeMoves.length > 0) {
+        legalMoves = safeMoves;
+      }
     }
 
     if (randomChance > 0 && Math.random() < randomChance) {
       return legalMoves[Math.floor(Math.random() * legalMoves.length)];
     }
 
-    const scored = [];
-    for (const m of legalMoves) {
-      sim.makeMove(m.from.r, m.from.c, m.to.r, m.to.c, m.isPromotion ? "Q" : null);
-      const val = this.minimax(sim, depth - 1, -Infinity, Infinity, false, perspective);
-      sim.undo();
-      const jitter = (Math.random() * 2 - 1) * noise;
-      scored.push({ move: m, score: val + jitter });
+    // Iterative deepening: search 1..depth plies, keeping only fully
+    // completed iterations. If the time budget runs out mid-iteration the
+    // partial results are discarded, so the 800/1100 bots get their deep
+    // search on normal positions without ever freezing the page for long.
+    const scored = legalMoves.map((m) => ({ move: m, score: 0 }));
+    const t0 = Date.now();
+    for (let d = 1; d <= depth; d++) {
+      if (d > 1 && Date.now() - t0 > BOT_TIME_BUDGET_MS) break;
+      const iterScores = new Array(scored.length);
+      let completed = true;
+      for (let i = 0; i < scored.length; i++) {
+        const m = scored[i].move;
+        const undo = sim.applyFastMove(m);
+        iterScores[i] = this.search(sim, d - 1, 1, -Infinity, Infinity, perspective);
+        sim.undoFastMove(undo);
+        if (Date.now() - t0 > BOT_TIME_BUDGET_MS * 2) {
+          completed = false;
+          break;
+        }
+      }
+      if (!completed) break;
+      for (let i = 0; i < scored.length; i++) {
+        scored[i].score = iterScores[i];
+      }
+    }
+
+    for (const s of scored) {
+      s.score += (Math.random() * 2 - 1) * noise;
     }
 
     scored.sort((a, b) => b.score - a.score);

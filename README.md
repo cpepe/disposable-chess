@@ -6,7 +6,7 @@ Alternatively, install it as a progressive webapp on mobile devices to use in of
 
 ### Gameplay
 - **Local Two-Player Mode:** Turn-based play on a shared screen with no clocks. Enable **Auto-flip board each turn** for face-to-face play, or flip manually at any time.
-- **Optional Bot Mode:** Practice solo against a built-in bot (`100`, `200`, `400`, or `800` ELO) as either White or Black.
+- **Optional Bot Mode:** Practice solo against a built-in bot (`100`, `200`, `400`, `800`, or `1100` ELO) as either White or Black.
 - **Controls:** Click a piece to highlight its legal moves and click a destination square, or drag and drop. Keyboard shortcuts: `U` (Undo), `F` (Flip Board), `N` (New Game).
 - **Complete Chess Rules:** Enforces legal moves, check, checkmate, castling, en passant, and pawn promotion (via a promotion modal), plus automatic draws for stalemate, insufficient material, the 50-move rule, and threefold repetition.
 - **Match Tracking & Audio:** Displays captured pieces, material advantage, a Standard Algebraic Notation (SAN) move history, and toggleable Web Audio sound effects.
@@ -48,21 +48,27 @@ Before recursing, legal moves are sorted so strong candidates are searched first
 
 ---
 
-### 5. Lookahead Search (`ChessBot.minimax`)
-`minimax(sim, depth, alpha, beta, maximizing, perspective)` explores alternating turns:
-- On `maximizing` turns (the bot), it tries to maximize the score and raises `alpha`.
+### 5. Lookahead Search (`ChessBot.search`)
+`search(sim, depth, ply, alpha, beta, perspective)` explores alternating turns:
+- On maximizing turns (the bot), it tries to maximize the score and raises `alpha`.
 - On minimizing turns (the opponent), it tries to minimize the score and lowers `beta`.
 - Whenever `beta <= alpha`, it stops searching the remaining siblings (alpha-beta pruning).
-- Checkmate scores are adjusted by `depth * 100` so the bot prefers faster checkmates and delays losses.
+- Checkmate scores shrink with distance (`MATE_SCORE - ply`) so the bot prefers faster checkmates and delays losses.
+- Draws inside the tree score 0 via the 50-move rule and stalemate detection.
+
+The search runs on lightweight in-place primitives (`applyFastMove` / `undoFastMove` / `getAllLegalMovesFast` in `ChessGame`) instead of the full `makeMove`/`undo`: no board clones, no undo snapshots, no SAN, and castling rights are packed into a bitmask. This is what makes depth 4–5 affordable. `chooseMove` uses iterative deepening (depth 1 → target) with a ~1.5 s wall-clock budget, discarding partial iterations, so deep searches degrade gracefully on slow devices instead of freezing the page.
 
 ---
 
 ### 6. ELO Difficulty Calibration (`ChessBot.chooseMove`)
-The four ELO levels control search depth, evaluation noise, and blunder rate:
+The five ELO levels control search depth, evaluation noise, and blunder rate:
 
 | Rating | Search Depth | Random Noise | Random Blunder Chance | Behavior |
 | :--- | :--- | :--- | :--- | :--- |
 | **100 ELO** | None | — | 75% uniform random (25% random capture) | Plays mostly random legal moves; frequently hangs pieces. |
 | **200 ELO** | Depth 1 | `±350` cp | `30%` | Sees immediate captures sometimes, but misses responses and blunders often. |
 | **400 ELO** | Depth 2 | `±110` cp | `10%` | Avoids most 1-move blunders and grabs free material, but misses deeper tactics. |
-| **800 ELO** | Depth 3 | `±15` cp | `0%` | Plays solid principled chess, finds 2-move tactics/mates, and captures hanging pieces. |
+| **800 ELO** | Depth 4 | `±70` cp | `7%` | Searches deeply but is blunted by noise and occasional random moves, so it still misses the deep tactics a true 800-level player would miss. |
+| **1100 ELO** | Depth 5 | `±15` cp | `0%` | Plays solid principled chess, finds 3-move tactics/mates, and captures hanging pieces. |
+
+At **400 ELO and above**, the bot also never plays into a mate-in-1: before choosing (including random-blunder rolls), any root move that leaves the opponent a forced mate is discarded, as long as at least one defending move exists. The 100 and 200 bots can still be mated in one, as their ratings imply.
